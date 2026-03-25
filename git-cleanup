@@ -11,11 +11,21 @@
 set -euo pipefail
 
 BRANCH="${1:-$(git rev-parse --abbrev-ref HEAD)}"
+DETACHED=false
 if [ "$BRANCH" = "HEAD" ]; then
-    echo "エラー: detached HEAD状態です。ブランチ名を引数で指定してください。"
-    echo "  Usage: git cleanup <branch>"
-    exit 1
+    DETACHED=true
+    BRANCH="__git-cleanup-tmp$$"
+    git checkout -b "$BRANCH" --quiet
 fi
+
+cleanup_detached() {
+    if [ "$DETACHED" = true ]; then
+        FINAL=$(git rev-parse "$BRANCH")
+        git checkout --detach "$FINAL" --quiet
+        git branch -D "$BRANCH" --quiet
+    fi
+}
+trap cleanup_detached EXIT
 
 # --- jj参照の削除 ---
 echo "=== jj参照の削除 ==="
