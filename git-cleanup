@@ -35,7 +35,7 @@ echo "=== コミット時刻の確認 ($BRANCH) ==="
 mapfile -t COMMITS < <(git log "$BRANCH" --reverse --format="%H %at")
 
 PREV_TS=0
-declare -A FIX_MAP
+declare -A FIX_MAP=()
 
 for entry in "${COMMITS[@]}"; do
     HASH="${entry%% *}"
