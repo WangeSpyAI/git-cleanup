@@ -11,6 +11,11 @@
 set -euo pipefail
 
 BRANCH="${1:-$(git rev-parse --abbrev-ref HEAD)}"
+if [ "$BRANCH" = "HEAD" ]; then
+    echo "エラー: detached HEAD状態です。ブランチ名を引数で指定してください。"
+    echo "  Usage: git cleanup <branch>"
+    exit 1
+fi
 
 # --- jj参照の削除 ---
 echo "=== jj参照の削除 ==="
@@ -44,7 +49,7 @@ for entry in "${COMMITS[@]}"; do
     fi
 done
 
-if [ ${#FIX_MAP[@]} -eq 0 ]; then
+if [ "${#FIX_MAP[@]}" -eq 0 ]; then
     echo "  全コミットが時系列順です。修正不要。"
     exit 0
 fi
