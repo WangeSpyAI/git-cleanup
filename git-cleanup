@@ -1,0 +1,92 @@
+#!/bin/bash
+# git-cleanup — コミット時刻をコミット順に修正し、jj参照を削除する
+#
+# Usage: git cleanup [branch]
+#   branch: 対象ブランチ（デフォルト: 現在のブランチ）
+#
+# インストール: PATHの通ったディレクトリにコピーして chmod +x
+#   cp git-cleanup ~/.local/bin/
+#   → "git cleanup" として実行可能になる
+
+set -euo pipefail
+
+BRANCH="${1:-$(git rev-parse --abbrev-ref HEAD)}"
+
+# --- jj参照の削除 ---
+echo "=== jj参照の削除 ==="
+JJ_REFS=$(git for-each-ref --format='%(refname)' refs/jj/ | wc -l)
+if [ "$JJ_REFS" -gt 0 ]; then
+    git for-each-ref --format='%(refname)' refs/jj/ | xargs -n1 git update-ref -d
+    echo "  ${JJ_REFS}個の参照を削除しました"
+else
+    echo "  削除対象なし"
+fi
+
+# --- コミット時刻の修正 ---
+echo ""
+echo "=== コミット時刻の確認 ($BRANCH) ==="
+
+# トポロジカル順（古い方から）でコミットとタイムスタンプを取得
+mapfile -t COMMITS < <(git log "$BRANCH" --reverse --format="%H %at")
+
+PREV_TS=0
+declare -A FIX_MAP
+
+for entry in "${COMMITS[@]}"; do
+    HASH="${entry%% *}"
+    AUTHOR_TS="${entry##* }"
+    if [ "$AUTHOR_TS" -le "$PREV_TS" ]; then
+        NEW_TS=$((PREV_TS + 1))
+        FIX_MAP["$HASH"]="$NEW_TS"
+        PREV_TS=$NEW_TS
+    else
+        PREV_TS=$AUTHOR_TS
+    fi
+done
+
+if [ ${#FIX_MAP[@]} -eq 0 ]; then
+    echo "  全コミットが時系列順です。修正不要。"
+    exit 0
+fi
+
+echo "  ${#FIX_MAP[@]}件のコミットの時刻を修正します"
+
+# 最も古い修正対象コミットの親を特定
+for entry in "${COMMITS[@]}"; do
+    HASH="${entry%% *}"
+    if [[ -v FIX_MAP["$HASH"] ]]; then
+        FIRST_BAD="$HASH"
+        break
+    fi
+done
+
+PARENT=$(git rev-parse "${FIRST_BAD}^" 2>/dev/null || echo "")
+
+# env-filterのcase文を構築
+CASE_BODY=""
+for HASH in "${!FIX_MAP[@]}"; do
+    TS="${FIX_MAP[$HASH]}"
+    CASE_BODY="${CASE_BODY}  ${HASH}) export GIT_AUTHOR_DATE=\"@${TS}\" GIT_COMMITTER_DATE=\"@${TS}\" ;;"$'\n'
+done
+
+ENV_FILTER="case \$GIT_COMMIT in
+${CASE_BODY}esac"
+
+# filter-branch実行
+echo ""
+echo "=== filter-branch実行 ==="
+
+if [ -z "$PARENT" ]; then
+    RANGE="$BRANCH"
+else
+    RANGE="${PARENT}..${BRANCH}"
+fi
+
+git filter-branch -f --env-filter "$ENV_FILTER" "$RANGE"
+
+# filter-branchのバックアップ参照を削除
+git for-each-ref --format='%(refname)' refs/original/ | xargs -n1 git update-ref -d 2>/dev/null || true
+
+echo ""
+echo "=== 完了 ==="
+git log "$BRANCH" --reverse --format="  %h %ai %s"
